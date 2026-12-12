@@ -1,0 +1,129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Guildfy | Login</title>
+<style>
+  :root{--bg:#000;--card:#fff;--line:#d9d9d9;--text:#000;--muted:#666;--err:#d00000;--ok:#0a7a2f}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:var(--text);padding:20px}
+  .card{width:100%;max-width:400px;background:var(--card);border:1px solid #fff;border-radius:16px;padding:32px;box-shadow:0 0 0 6px #111,0 20px 60px rgba(255,255,255,.08)}
+  h1{margin:0 0 4px;font-size:26px;letter-spacing:-.5px}
+  .sub{margin:0 0 22px;color:var(--muted);font-size:14px}
+  .tabs{display:flex;background:#eee;border-radius:10px;padding:4px;margin-bottom:20px}
+  .tabs button{flex:1;padding:9px;border:0;background:none;color:var(--muted);font-weight:600;border-radius:8px;cursor:pointer;font-size:14px}
+  .tabs button.on{background:#000;color:#fff}
+  label{display:block;font-size:13px;color:var(--muted);margin:14px 0 6px}
+  input{width:100%;padding:12px 14px;background:#fff;border:1px solid var(--line);border-radius:10px;color:#000;font-size:15px;outline:none}
+  input:focus{border-color:#000}
+  .go{width:100%;margin-top:22px;padding:13px;border:1px solid #000;border-radius:10px;background:#000;color:#fff;font-size:15px;font-weight:700;cursor:pointer}
+  .go:hover{background:#fff;color:#000}
+  .go:disabled{opacity:.6;cursor:wait}
+  .msg{min-height:20px;margin-top:14px;font-size:13px;text-align:center}
+  .msg.err{color:var(--err)} .msg.ok{color:var(--ok)}
+  .hide{display:none}
+</style>
+</head>
+<body>
+<div class="card">
+  <h1>Guildfy</h1>
+  <p class="sub" id="sub">Log in to continue</p>
+
+  <div class="tabs">
+    <button id="tabLogin" class="on" type="button">Login</button>
+    <button id="tabCreate" type="button">Create account</button>
+  </div>
+
+  <div>
+    <label for="user">Username</label>
+    <input id="user" autocomplete="username" maxlength="32" placeholder="Your username">
+
+    <label for="pass">Password</label>
+    <input id="pass" type="password" autocomplete="current-password" placeholder="Your password">
+
+    <div id="confirmWrap" class="hide">
+      <label for="pass2">Confirm password</label>
+      <input id="pass2" type="password" autocomplete="new-password" placeholder="Repeat password">
+    </div>
+
+    <button class="go" id="go" type="button">Login</button>
+    <div class="msg" id="msg"></div>
+  </div>
+</div>
+
+<script>
+const REDIRECT_URL = "https://site.guildfy.site/admin.html";
+const ACCOUNTS_KEY = "guildfy_accounts";
+const SESSION_KEY  = "guildfy_session";
+
+let mode = "login";
+const $ = id => document.getElementById(id);
+
+function setMode(m){
+  mode = m;
+  $("tabLogin").classList.toggle("on", m === "login");
+  $("tabCreate").classList.toggle("on", m === "create");
+  $("confirmWrap").classList.toggle("hide", m === "login");
+  $("go").textContent = m === "login" ? "Login" : "Create account";
+  $("sub").textContent = m === "login" ? "Log in to continue" : "Create a new account";
+  $("pass").autocomplete = m === "login" ? "current-password" : "new-password";
+  say("");
+}
+function say(t, type){ const m = $("msg"); m.textContent = t; m.className = "msg " + (type || ""); }
+
+function loadAccounts(){
+  try { return JSON.parse(localStorage.getItem(ACCOUNTS_KEY)) || {}; } catch(e){ return {}; }
+}
+function saveAccounts(a){ localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(a)); }
+
+async function hash(password, salt){
+  const data = new TextEncoder().encode(salt + ":" + password);
+  const buf = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+function randomSalt(){
+  const a = new Uint8Array(16); crypto.getRandomValues(a);
+  return Array.from(a).map(b => b.toString(16).padStart(2, "0")).join("");
+}
+
+async function submit(){
+  const username = $("user").value.trim();
+  const password = $("pass").value;
+  const key = username.toLowerCase();
+
+  if (!/^[A-Za-z0-9_.-]{3,32}$/.test(username)) return say("Username must be 3-32 characters (letters, numbers, _ . -).", "err");
+  if (password.length < 6) return say("Password must be at least 6 characters.", "err");
+
+  $("go").disabled = true;
+  try {
+    const accounts = loadAccounts();
+
+    if (mode === "create") {
+      if ($("pass2").value !== password) return say("Passwords don't match.", "err");
+      if (accounts[key]) return say("That username is already taken.", "err");
+      const salt = randomSalt();
+      accounts[key] = { username, salt, hash: await hash(password, salt), created: Date.now() };
+      saveAccounts(accounts);
+    } else {
+      const acc = accounts[key];
+      if (!acc || acc.hash !== await hash(password, acc.salt)) return say("Wrong username or password.", "err");
+    }
+
+    localStorage.setItem(SESSION_KEY, JSON.stringify({ username: accounts[key].username, at: Date.now() }));
+    say(mode === "login" ? "Logged in! Redirecting..." : "Account created! Redirecting...", "ok");
+    setTimeout(() => { window.location.href = REDIRECT_URL; }, 700);
+  } catch (e) {
+    say("Something went wrong. Please try again.", "err");
+  } finally {
+    $("go").disabled = false;
+  }
+}
+
+$("tabLogin").onclick  = () => setMode("login");
+$("tabCreate").onclick = () => setMode("create");
+$("go").onclick = submit;
+document.addEventListener("keydown", e => { if (e.key === "Enter") submit(); });
+</script>
+</body>
+</html>
